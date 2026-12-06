@@ -54,82 +54,95 @@ def app_html() -> str:
     return html_path.read_text(encoding="utf-8")
 
 
+def _pick_folder_via_tk_subprocess(initial_dir: str = "") -> str | None:
+    """Run tkinter folder dialog in an isolated child Python main thread so worker threads (e.g. ThreadingHTTPServer) NEVER crash."""
+    init_path = initial_dir if initial_dir and Path(initial_dir).exists() else str(Path.home())
+    helper = (
+        "import sys, tkinter as tk; from tkinter import filedialog; "
+        "r = tk.Tk(); r.withdraw(); "
+        "r.attributes('-topmost', True) if hasattr(r, 'attributes') else None; "
+        "p = filedialog.askdirectory(title='选择课件根目录 · 阿B的学习之旅', initialdir=sys.argv[1], mustexist=True); "
+        "r.destroy(); print(p or '', end='')"
+    )
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if platform.system() == "Windows" else 0
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", helper, init_path],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=180,
+            creationflags=creationflags,
+        )
+        if proc.returncode == 0:
+            chosen = proc.stdout.strip()
+            return str(Path(chosen).resolve()) if chosen else ""
+    except Exception:
+        pass
+    return None
+
+
 def _pick_folder_native(initial_dir: str = "") -> str:
-    """Open an OS-native folder selection dialog and return the selected path (or '' if cancelled)."""
+    """Open an OS-native folder selection dialog in an isolated subprocess (thread-safe across MCP & Web Bridge)."""
     sys_name = platform.system()
     if sys_name == "Windows":
-        # Prefer modern Windows Vista+ IFileOpenDialog via tkinter or PowerShell Shell.Application
-        try:
-            import tkinter as tk
-            from tkinter import filedialog
-
-            root = tk.Tk()
-            root.withdraw()
-            try:
-                root.attributes("-topmost", True)
-            except Exception:
-                pass
-            chosen = filedialog.askdirectory(
-                title="选择课件根目录 · 阿B的学习之旅",
-                initialdir=initial_dir if initial_dir and Path(initial_dir).exists() else str(Path.home()),
-                mustexist=True,
-            )
-            root.destroy()
-            if chosen:
-                return str(Path(chosen).resolve())
-            return ""
-        except Exception:
-            pass
-        # PowerShell fallback if tkinter is unavailable
+        tk_res = _pick_folder_via_tk_subprocess(initial_dir)
+        if tk_res is not None:
+            return tk_res
+        # PowerShell STA fallback (always runs in an isolated subprocess with proper COM STA apartment)
         ps_init = initial_dir.replace("'", "''") if initial_dir and Path(initial_dir).exists() else ""
         ps_script = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
             "Add-Type -AssemblyName System.Windows.Forms; "
+            "$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; "
             "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
-            "$d.Description = '选择课件根目录'; "
+            "$d.Description = '选择课件根目录 · 阿B的学习之旅'; "
             + (f"$d.SelectedPath = '{ps_init}'; " if ps_init else "")
-            + "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }"
+            + "if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }; "
+            "$f.Dispose()"
         )
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
             capture_output=True,
             text=True,
-            timeout=120,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+            creationflags=creationflags,
         )
-        return proc.stdout.strip()
+        chosen = proc.stdout.strip()
+        return str(Path(chosen).resolve()) if chosen else ""
 
     if sys_name == "Darwin":
         proc = subprocess.run(
             ["osascript", "-e", 'POSIX path of (choose folder with prompt "Select courseware folder")'],
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=180,
         )
         return proc.stdout.strip()
 
-    # Linux (zenity / kdialog / tkinter fallback)
+    # Linux (zenity / kdialog / isolated tkinter subprocess fallback)
     for cmd in (
         ["zenity", "--file-selection", "--directory", "--title=Select courseware folder"],
         ["kdialog", "--getexistingdirectory", initial_dir or str(Path.home())],
     ):
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
             if proc.returncode == 0 and proc.stdout.strip():
                 return proc.stdout.strip()
             if proc.returncode == 1:
                 return ""
         except FileNotFoundError:
             continue
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
-
-        root = tk.Tk()
-        root.withdraw()
-        chosen = filedialog.askdirectory(initialdir=initial_dir or str(Path.home()), mustexist=True)
-        root.destroy()
-        return str(Path(chosen).resolve()) if chosen else ""
-    except Exception:
-        return ""
+    tk_res = _pick_folder_via_tk_subprocess(initial_dir)
+    return tk_res or ""
 
 
 def _build_bootstrap_payload(

@@ -85,7 +85,7 @@ python install.py --client dsh
 - `configs/dsh-cordis.patch.yml`：适用于 **DeepSeek Harness Web**（`@deepseek-ai/dsh-mcp-client`）
 - `configs/dsh-mcp.json`：适用于社区插件 `dsh-mcp-mgr`（`.dsh/dshmm/mcp.json`）
 
-运行 `python install.py --client web` 在浏览器开启可视化工作台后，支持**全自动双向联动**：
+运行 `python install.py --client web`（会自动以独立后台常驻模式启动 `http://127.0.0.1:8765`，关闭终端或 AI 命令行回合结束也不会断开）开启可视化工作台后，支持**全自动双向联动**：
 - 在右侧自由翻页、切换 4 套讲解模式，然后在左侧 DSH / Codex 对话直接输入 **「拆模块」「讲当前页」「讲本模块」「出3题」**（无需复制粘贴，AI 自动通过 `get_active_study_context` 读取你右侧正在看的课件与页码）；
 - AI 拆完模块、跳页或记完错题笔记后，右侧工作台将在 **1.5 秒内自动切入模块路线图 / 自动同步刷新**！
 

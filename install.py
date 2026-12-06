@@ -159,7 +159,7 @@ def install_codex(py: Path, data_dir: Path, courseware_dir: str) -> None:
     cfg_path.write_text(updated, encoding="utf-8")
     print(f"[ok] Updated Codex MCP config -> {cfg_path}")
     print(f"[ok] Installed Codex skill -> {skill_dst / 'SKILL.md'}")
-    print(f"     Tip: Launch the visual Web Studio alongside Codex with:\n     \"{py}\" \"{WEB_BRIDGE_SCRIPT}\"")
+    print(f"     Tip: Launch persistent visual Web Studio alongside Codex with:\n     \"{py}\" \"{WEB_BRIDGE_SCRIPT}\" --daemon")
 
 
 def install_dsh(py: Path, data_dir: Path, courseware_dir: str) -> None:
@@ -231,7 +231,7 @@ def install_dsh(py: Path, data_dir: Path, courseware_dir: str) -> None:
     print(f"[ok] Generated DSH Desktop (mcp-manager) patch -> {desktop_file}")
     print(f"[ok] Generated DSH Web (dsh-mcp-client) patch  -> {patch_file}")
     print(f"[ok] Generated dsh-mcp-mgr JSON config         -> {mgr_file}")
-    print(f"     Launch visual Web Studio alongside DSH with:\n     \"{py}\" \"{WEB_BRIDGE_SCRIPT}\"")
+    print(f"     Launch persistent visual Web Studio alongside DSH with:\n     \"{py}\" \"{WEB_BRIDGE_SCRIPT}\" --daemon")
     print("     Tip: In DSH chat, just type '拆模块' / '讲当前页' / '讲本模块' — no copy-paste needed!")
 
 
@@ -303,7 +303,7 @@ def main() -> None:
     if client == "web":
         env = os.environ.copy()
         env.update(_build_env_dict(data_dir, args.dir))
-        subprocess.run([str(py), str(WEB_BRIDGE_SCRIPT)], env=env)
+        subprocess.run([str(py), str(WEB_BRIDGE_SCRIPT), "--daemon"], env=env, check=True)
         return
 
     targets = ["antigravity", "codex", "dsh", "claude", "cursor"] if client == "all" else [client]

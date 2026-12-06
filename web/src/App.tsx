@@ -355,12 +355,20 @@ export default function AppView() {
       return parseToolResult<T>(res);
     }
     // Standalone HTTP Web Studio bridge fallback (Codex CLI / DeepSeek Harness / Claude Code / Cursor)
+    if (window.location.protocol === 'file:') {
+      throw new Error('请勿直接双击打开静态 HTML，请先运行 python install.py --client web 启动本地服务后访问 http://127.0.0.1:8765');
+    }
     if (window.location.protocol.startsWith('http')) {
-      const resp = await fetch('/api/tool', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, arguments: args }),
-      });
+      let resp: Response;
+      try {
+        resp = await fetch('/api/tool', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, arguments: args }),
+        });
+      } catch {
+        throw new Error('本地工作台后台服务未运行或已断开，请重新运行 python install.py --client web 启动服务后再刷新本页');
+      }
       const json = (await resp.json()) as { result?: T; error?: string };
       if (!resp.ok || json.error) {
         throw new Error(json.error || `HTTP ${resp.status}`);
