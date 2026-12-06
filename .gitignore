@@ -1,0 +1,30 @@
+# Personal study data & runtime caches (NEVER commit!)
+data/
+*.db
+*.db-journal
+*.db-wal
+*.zip
+DESIGN.md
+
+# Python virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node dependencies (prebuilt web/dist/index.html IS tracked so users need zero Node.js!)
+web/node_modules/
+web/.vite/
+npm-debug.log*
+
+# Generated local configs with machine-specific paths
+configs/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/

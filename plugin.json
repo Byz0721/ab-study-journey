@@ -1,0 +1,12 @@
+{
+  "name": "ab-study-journey",
+  "displayName": "阿B的学习之旅",
+  "version": "2.0.0",
+  "description": "AI 理工科伴学工作台（StudyJourney）：自由挂载任意本地 PPT/PDF 课件目录，支持多级课程树、AI 循序渐进拆模块、4 套认知科学深度讲解模式（直觉沉浸/故事脉络/考场通关/苏格拉底）、Markdown+KaTeX 笔记与艾宾浩斯错题复习。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开「阿B的学习之旅」学习工作台，帮我看看今天有哪些待复习错题",
+    "帮我把当前课件按知识点循序渐进拆分成学习模块并开始「直觉沉浸」精讲",
+    "针对当前章节用「考场通关」模式出 3 道高频题考考我，错的自动收入错题本"
+  ]
+}
