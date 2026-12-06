@@ -80,11 +80,14 @@ python install.py --client web
 python install.py --client dsh
 ```
 
-脚本会自动生成两份开箱即用的配置（若检测到 `$DSH_HOME` 会自动补丁写入）：
-- `configs/dsh-cordis.patch.yml`：适用于官方 `@deepseek-ai/dsh-mcp-client`（粘贴到 `$DSH_HOME/profiles/web/cordis.patch.yml`）
-- `configs/dsh-mcp.json`：适用于社区插件 `dsh-mcp-mgr`（放到 `.dsh/dshmm/mcp.json`）
+脚本会自动安装伴学 Skill 到 `~/.dsh/skills/ab-study-tutor/SKILL.md`，并生成开箱即用的配置：
+- `configs/dsh-desktop.patch.yml`：适用于 **DeepSeek Harness Desktop**（`~/.dsh/profiles/desktop/cordis.patch.yml` 的 `mcp-manager`）
+- `configs/dsh-cordis.patch.yml`：适用于 **DeepSeek Harness Web**（`@deepseek-ai/dsh-mcp-client`）
+- `configs/dsh-mcp.json`：适用于社区插件 `dsh-mcp-mgr`（`.dsh/dshmm/mcp.json`）
 
-同样可运行 `python install.py --client web` 在浏览器开启可视化工作台联动使用。
+运行 `python install.py --client web` 在浏览器开启可视化工作台后，支持**全自动双向联动**：
+- 在右侧自由翻页、切换 4 套讲解模式，然后在左侧 DSH / Codex 对话直接输入 **「拆模块」「讲当前页」「讲本模块」「出3题」**（无需复制粘贴，AI 自动通过 `get_active_study_context` 读取你右侧正在看的课件与页码）；
+- AI 拆完模块、跳页或记完错题笔记后，右侧工作台将在 **1.5 秒内自动切入模块路线图 / 自动同步刷新**！
 
 ---
 

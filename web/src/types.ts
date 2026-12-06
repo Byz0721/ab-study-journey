@@ -103,12 +103,30 @@ export interface PomodoroStats {
 
 export type TeachingModeKey = 'intuition' | 'story' | 'exam' | 'socratic';
 
+export interface UiSyncEvent {
+  seq: number;
+  action?: string;
+  file_path?: string;
+  page?: number;
+  tab?: string;
+  view_mode?: string;
+  message?: string;
+  ts?: string;
+}
+
+export interface SyncPollResponse {
+  changed: boolean;
+  seq: number;
+  event?: UiSyncEvent;
+}
+
 export interface BootstrapPayload {
   app_title: string;
   catalog: CourseCatalog;
   courseware_root?: string;
   recent_roots?: string[];
   teaching_mode?: TeachingModeKey;
+  sync_seq?: number;
   mistakes: MistakeCard[];
   due_count: number;
   notes: StudyNote[];

@@ -160,6 +160,7 @@ def _build_bootstrap_payload(
             "file": active_file or "",
             "page": active_page or 1,
         },
+        "sync_seq": int(storage.get_ui_sync_event().get("seq", 0)),
         "data_dir": str(storage.DATA_DIR),
     }
 
@@ -200,6 +201,15 @@ def open_study_journey(
     exams = storage.list_exams()
     pomodoro = storage.get_pomodoro_stats()
     due = storage.list_mistakes(due_only=True)
+    if rel or view_mode or (tab and tab != "slides"):
+        storage.emit_ui_sync_event(
+            action="navigate",
+            file_path=rel,
+            page=int(page or 1),
+            tab=tab or "slides",
+            view_mode=view_mode or "",
+            message="左侧 AI 已同步切换工作台视图",
+        )
     return {
         "app_title": "阿B的学习之旅",
         "courseware_root": catalog["root"],
@@ -222,6 +232,15 @@ def open_study_journey(
 def get_course_catalog() -> dict[str, Any]:
     """List all organized courses and PPT/PDF/MD courseware files in the active courseware folder with study progress."""
     return storage.scan_course_catalog()
+
+
+@mcp.tool(name="get_active_study_context", title="获取用户右侧工作台当前正在看的课件、页码、模块与讲解模式")
+def get_active_study_context() -> dict[str, Any]:
+    """Read the user's live focus in the right-hand StudyJourney workbench (current rel_path, page, total_pages, active module, and selected 4-mode teaching style).
+
+    Always call this first when the user sends short commands like '拆模块', '讲当前页', '讲本模块', or '出3题' without repeating the file path (especially in DeepSeek Harness / Codex CLI / Claude Code).
+    """
+    return storage.get_active_ui_context()
 
 
 @mcp.tool(name="get_slide_context", title="读取课件指定页的文本与高清渲染图路径")
@@ -271,8 +290,24 @@ def save_courseware_modules(file_path: str, modules: list[dict[str, Any]]) -> di
             - key_points (list[str]): 2-5 concise core concepts/formulas
     """
     abs_p = storage.resolve_courseware_path(file_path)
-    rel = str(abs_p.relative_to(storage.COURSEWARE_ROOT.resolve())).replace("\\", "/")
+    active_root = storage.get_courseware_root()
+    try:
+        rel = (
+            str(abs_p.relative_to(active_root.resolve())).replace("\\", "/")
+            if active_root
+            else file_path.replace("\\", "/")
+        )
+    except ValueError:
+        rel = file_path.replace("\\", "/")
     saved = storage.save_ai_modules(rel, modules)
+    storage.emit_ui_sync_event(
+        action="modules_saved",
+        file_path=rel,
+        page=saved[0]["start_page"] if saved else 1,
+        tab="slides",
+        view_mode="modular",
+        message=f"AI 已拆出 {len(saved)} 个循序渐进模块，已自动切换至模块精讲模式",
+    )
     return {
         "rel_path": rel,
         "module_count": len(saved),
@@ -290,7 +325,7 @@ def save_study_note(
     note_id: str = "",
 ) -> dict[str, Any]:
     """Save a Markdown + LaTeX study note into both SQLite and human-readable local .md file."""
-    return storage.save_note(
+    saved = storage.save_note(
         course=course,
         title=title,
         content_md=content_md,
@@ -298,6 +333,8 @@ def save_study_note(
         source_page=source_page,
         note_id=note_id or None,
     )
+    storage.emit_ui_sync_event(action="refresh", message=f"AI 已保存笔记「{title}」")
+    return saved
 
 
 @mcp.tool(name="add_mistake_card", title="将错题写入错题本并排入艾宾浩斯复习")
@@ -321,6 +358,7 @@ def add_mistake_card(
         source_page=source_page,
     )
     res.pop("image_data_url", None)
+    storage.emit_ui_sync_event(action="refresh", message=f"AI 已收录错题「{title}」")
     return res
 
 
@@ -339,6 +377,7 @@ def set_courseware_directory(folder_path: str) -> dict[str, Any]:
     """Switch the active local courseware root folder, persist it, and return the refreshed catalog summary."""
     res = storage.set_courseware_root(folder_path)
     cat = res["catalog"]
+    storage.emit_ui_sync_event(action="catalog_changed", message="AI 已切换本地课件目录")
     return {
         "courseware_root": res["courseware_root"],
         "recent_roots": res["recent_roots"],
@@ -389,13 +428,48 @@ def app_set_teaching_mode(mode: str) -> dict[str, Any]:
     return {"teaching_mode": saved}
 
 
+@mcp.tool(name="app_set_active_context", meta=APP_ONLY_META)
+def app_set_active_context(
+    rel_path: str = "",
+    page: int = 1,
+    total_pages: int = 0,
+    view_mode: str = "reader",
+    active_module_idx: int = 0,
+    tab: str = "slides",
+) -> dict[str, Any]:
+    """Sync the workbench's live active file/page/module to SQLite so external AI clients (DSH/Codex) can read it via get_active_study_context."""
+    return storage.set_active_ui_context(
+        rel_path=rel_path,
+        page=page,
+        total_pages=total_pages,
+        view_mode=view_mode,
+        active_module_idx=active_module_idx,
+        tab=tab,
+    )
+
+
+@mcp.tool(name="app_poll_sync", meta=APP_ONLY_META)
+def app_poll_sync(since_seq: int = 0) -> dict[str, Any]:
+    """Lightweight sync check for standalone browser / non-Antigravity MCP clients."""
+    ev = storage.get_ui_sync_event()
+    seq = int(ev.get("seq", 0))
+    if seq > int(since_seq or 0):
+        return {"changed": True, "seq": seq, "event": ev}
+    return {"changed": False, "seq": seq}
+
+
 @mcp.tool(name="app_render_page", meta=APP_ONLY_META)
 def app_render_page(rel_path: str, page: int = 1) -> dict[str, Any]:
-    """Render a slide/page and persist last_page & total_pages."""
+    """Render a slide/page and persist last_page, total_pages, and live active UI context."""
     res = renderer.render_document_page(rel_path, page)
     storage.update_file_progress(
         rel_path=rel_path,
         last_page=res["page"],
+        total_pages=res["total_pages"],
+    )
+    storage.set_active_ui_context(
+        rel_path=rel_path,
+        page=res["page"],
         total_pages=res["total_pages"],
     )
     return res

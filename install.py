@@ -166,11 +166,40 @@ def install_dsh(py: Path, data_dir: Path, courseware_dir: str) -> None:
     out_dir = REPO_ROOT / "configs"
     out_dir.mkdir(parents=True, exist_ok=True)
     env_map = _build_env_dict(data_dir, courseware_dir)
+    env_map["PYTHONIOENCODING"] = "utf-8"
 
-    # 1. Standard DeepSeek Harness @deepseek-ai/dsh-mcp-client cordis.patch.yml snippet
-    env_yaml = "\n".join(f"          {k}: {json.dumps(v, ensure_ascii=False)}" for k, v in env_map.items())
-    patch_yaml = (
-        "# Add this block to $DSH_HOME/profiles/web/cordis.patch.yml\n"
+    # Install companion skill directly into ~/.dsh/skills/ab-study-tutor/SKILL.md
+    dsh_home = Path(os.environ.get("DSH_HOME") or (Path.home() / ".dsh"))
+    dsh_skill_dst = dsh_home / "skills" / "ab-study-tutor"
+    dsh_skill_dst.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(SKILL_SRC, dsh_skill_dst / "SKILL.md")
+    print(f"[ok] Installed DeepSeek Harness skill -> {dsh_skill_dst / 'SKILL.md'}")
+
+    # 1. DSH Desktop (`mcp-manager`) snippet
+    desktop_env_yaml = "\n".join(f"          {k}: {json.dumps(v, ensure_ascii=False)}" for k, v in env_map.items())
+    desktop_yaml = (
+        "# For DeepSeek Harness Desktop (~/.dsh/profiles/desktop/cordis.patch.yml)\n"
+        "- id: mcp-manager\n"
+        "  config:\n"
+        "    servers:\n"
+        "      ab_study_journey:\n"
+        "        transport: stdio\n"
+        f"        command: {json.dumps(str(py), ensure_ascii=False)}\n"
+        "        args:\n"
+        f"          - {json.dumps(str(SERVER_SCRIPT), ensure_ascii=False)}\n"
+        f"        cwd: {json.dumps(str(REPO_ROOT), ensure_ascii=False)}\n"
+        "        env:\n"
+        f"{desktop_env_yaml}\n"
+        "        startupTimeoutMs: 120000\n"
+        "        toolCallTimeoutMs: 180000\n"
+        "        enabled: true\n"
+    )
+    desktop_file = out_dir / "dsh-desktop.patch.yml"
+    desktop_file.write_text(desktop_yaml, encoding="utf-8")
+
+    # 2. DSH Web (`@deepseek-ai/dsh-mcp-client`) snippet
+    web_yaml = (
+        "# For DeepSeek Harness Web ($DSH_HOME/profiles/web/cordis.patch.yml)\n"
         "- insert:\n"
         "    - id: mcp-ab-study-journey\n"
         "      name: '@deepseek-ai/dsh-mcp-client'\n"
@@ -181,12 +210,12 @@ def install_dsh(py: Path, data_dir: Path, courseware_dir: str) -> None:
         "        args:\n"
         f"          - {json.dumps(str(SERVER_SCRIPT), ensure_ascii=False)}\n"
         "        env:\n"
-        f"{env_yaml}\n"
+        f"{desktop_env_yaml}\n"
     )
     patch_file = out_dir / "dsh-cordis.patch.yml"
-    patch_file.write_text(patch_yaml, encoding="utf-8")
+    patch_file.write_text(web_yaml, encoding="utf-8")
 
-    # 2. Community dsh-mcp-mgr (.dsh/dshmm/mcp.json) snippet
+    # 3. Community dsh-mcp-mgr (.dsh/dshmm/mcp.json) snippet
     mgr_json = {
         "mcpServers": {
             "ab-study-journey": {
@@ -199,19 +228,11 @@ def install_dsh(py: Path, data_dir: Path, courseware_dir: str) -> None:
     mgr_file = out_dir / "dsh-mcp.json"
     mgr_file.write_text(json.dumps(mgr_json, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # Auto-patch $DSH_HOME if detected
-    dsh_home = os.environ.get("DSH_HOME", "").strip()
-    if dsh_home:
-        target_patch = Path(dsh_home) / "profiles" / "web" / "cordis.patch.yml"
-        if target_patch.parent.exists():
-            cur = target_patch.read_text(encoding="utf-8") if target_patch.exists() else ""
-            if "mcp-ab-study-journey" not in cur:
-                target_patch.write_text((cur.rstrip() + "\n\n" + patch_yaml).lstrip(), encoding="utf-8")
-                print(f"[ok] Patched DeepSeek Harness profile -> {target_patch}")
-
-    print(f"[ok] Generated DeepSeek Harness YAML patch -> {patch_file}")
-    print(f"[ok] Generated dsh-mcp-mgr JSON config -> {mgr_file}")
-    print(f"     Tip: Launch the visual Web Studio alongside DeepSeek Harness with:\n     \"{py}\" \"{WEB_BRIDGE_SCRIPT}\"")
+    print(f"[ok] Generated DSH Desktop (mcp-manager) patch -> {desktop_file}")
+    print(f"[ok] Generated DSH Web (dsh-mcp-client) patch  -> {patch_file}")
+    print(f"[ok] Generated dsh-mcp-mgr JSON config         -> {mgr_file}")
+    print(f"     Launch visual Web Studio alongside DSH with:\n     \"{py}\" \"{WEB_BRIDGE_SCRIPT}\"")
+    print("     Tip: In DSH chat, just type '拆模块' / '讲当前页' / '讲本模块' — no copy-paste needed!")
 
 
 def _merge_mcp_json(target_path: Path, server_key: str, py: Path, data_dir: Path, courseware_dir: str) -> None:

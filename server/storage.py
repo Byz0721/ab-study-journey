@@ -201,6 +201,126 @@ def set_teaching_mode(mode: str) -> str:
     return m
 
 
+def set_active_ui_context(
+    rel_path: str = "",
+    page: int = 1,
+    total_pages: int = 0,
+    view_mode: str = "reader",
+    active_module_idx: int = 0,
+    tab: str = "slides",
+) -> dict[str, Any]:
+    """Persist the user's live focus in the UI so any external AI client (DSH/Codex/Claude) knows what slide/module they are looking at."""
+    root = get_courseware_root()
+    payload = {
+        "courseware_root": str(root) if root else "",
+        "rel_path": rel_path.replace("\\", "/").strip(),
+        "page": max(1, int(page or 1)),
+        "total_pages": max(0, int(total_pages or 0)),
+        "view_mode": view_mode if view_mode in ("reader", "modular") else "reader",
+        "active_module_idx": max(0, int(active_module_idx or 0)),
+        "tab": tab or "slides",
+        "teaching_mode": get_teaching_mode(),
+        "updated_at": _now_iso(),
+    }
+    set_setting("active_ui_context", json.dumps(payload, ensure_ascii=False))
+    return payload
+
+
+def get_active_ui_context() -> dict[str, Any]:
+    """Return the user's live active file/page/module/teaching_mode from the workbench."""
+    root = get_courseware_root()
+    raw = get_setting("active_ui_context", "")
+    ctx: dict[str, Any] = {}
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                ctx = parsed
+        except Exception:
+            ctx = {}
+    rel_path = str(ctx.get("rel_path") or "").replace("\\", "/")
+    page = max(1, int(ctx.get("page") or 1))
+    total_pages = max(0, int(ctx.get("total_pages") or 0))
+    view_mode = str(ctx.get("view_mode") or "reader")
+    modules = get_saved_ai_modules(rel_path) if rel_path else []
+    done_indices = get_module_done_indices(rel_path) if rel_path else []
+    active_mod = None
+    if modules:
+        req_idx = int(ctx.get("active_module_idx") or 0)
+        if req_idx > 0:
+            active_mod = next((m for m in modules if m["index"] == req_idx), None)
+        if active_mod is None:
+            active_mod = next((m for m in modules if m["start_page"] <= page <= m["end_page"]), modules[0])
+    return {
+        "courseware_root": str(root) if root else str(ctx.get("courseware_root") or ""),
+        "rel_path": rel_path,
+        "page": page,
+        "total_pages": total_pages,
+        "view_mode": view_mode,
+        "tab": str(ctx.get("tab") or "slides"),
+        "teaching_mode": get_teaching_mode(),
+        "has_modules": len(modules) > 0,
+        "active_module": active_mod,
+        "modules": modules,
+        "done_module_indices": done_indices,
+        "updated_at": str(ctx.get("updated_at") or ""),
+    }
+
+
+def emit_ui_sync_event(
+    action: str,
+    file_path: str = "",
+    page: int = 0,
+    tab: str = "",
+    view_mode: str = "",
+    message: str = "",
+) -> dict[str, Any]:
+    """Record a monotonic sync event in SQLite so browser/MCP-App workbenches auto-sync with DSH/Codex/Claude tool calls."""
+    init_db()
+    now = _now_iso()
+    with _connect() as conn:
+        row = conn.execute("SELECT value FROM app_settings WHERE key = 'ui_sync_seq'").fetchone()
+        next_seq = (int(row["value"]) if row else 0) + 1
+        event = {
+            "seq": next_seq,
+            "action": action,
+            "file_path": file_path.replace("\\", "/"),
+            "page": int(page or 0),
+            "tab": tab,
+            "view_mode": view_mode,
+            "message": message,
+            "ts": now,
+        }
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES ('ui_sync_seq', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (str(next_seq), now),
+        )
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value, updated_at)
+            VALUES ('ui_sync_event', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+            """,
+            (json.dumps(event, ensure_ascii=False), now),
+        )
+    return event
+
+
+def get_ui_sync_event() -> dict[str, Any]:
+    raw = get_setting("ui_sync_event", "")
+    if not raw:
+        return {"seq": 0}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {"seq": 0}
+    except Exception:
+        return {"seq": 0}
+
+
 def _root_scope_prefix(root: Path | None = None) -> str:
     r = root or get_courseware_root()
     if r is None:

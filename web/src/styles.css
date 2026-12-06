@@ -2663,6 +2663,73 @@ button.subject-tile:hover {
   animation: subtleFade 0.26s var(--ease-liquid) both;
 }
 
+/* Cross-Client Relay Card (for DSH / Codex / Claude standalone web mode) */
+.relay-card {
+  position: fixed;
+  bottom: 62px;
+  right: 18px;
+  width: min(410px, calc(100vw - 32px));
+  padding: 13px 15px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--accent-border-strong);
+  box-shadow: var(--shadow-modal);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 88;
+  animation: subtleFade 0.26s var(--ease-liquid) both;
+}
+
+.relay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.relay-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 660;
+  color: var(--text-primary);
+}
+
+.relay-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent-grad);
+  animation: dotBlink 1.3s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+.relay-hint {
+  margin: 0;
+  font-size: 11.8px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.relay-short-cmd {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--accent-soft-grad);
+  color: var(--accent);
+  font-weight: 650;
+  font-size: 11.5px;
+}
+
+.relay-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .empty-state {
   margin: auto;
   text-align: center;

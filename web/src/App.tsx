@@ -49,6 +49,7 @@ import type {
   SavedModulesResponse,
   StudyModule,
   StudyNote,
+  SyncPollResponse,
   TeachingModeKey,
 } from './types';
 
@@ -271,12 +272,14 @@ export default function AppView() {
   const [loading, setLoading] = useState(true);
   const [standaloneWeb, setStandaloneWeb] = useState(false);
 
-  // Dynamic folder picker & teaching mode state
+  // Dynamic folder picker, teaching mode & cross-client sync state
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [folderInput, setFolderInput] = useState('');
   const [folderBusy, setFolderBusy] = useState(false);
   const [refreshingCatalog, setRefreshingCatalog] = useState(false);
   const [teachingMode, setTeachingMode] = useState<TeachingModeKey>('intuition');
+  const [relayPrompt, setRelayPrompt] = useState<{ title: string; prompt: string; shortCmd: string } | null>(null);
+  const lastSyncSeqRef = useRef<number>(0);
 
   // Slide browser state
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -492,6 +495,9 @@ export default function AppView() {
         const payload = await callTool<BootstrapPayload>('app_bootstrap', {});
         if (payload) {
           setData(payload);
+          if (typeof payload.sync_seq === 'number' && payload.sync_seq > lastSyncSeqRef.current) {
+            lastSyncSeqRef.current = payload.sync_seq;
+          }
           if (payload.teaching_mode) {
             setTeachingMode(payload.teaching_mode);
           }
@@ -605,6 +611,55 @@ export default function AppView() {
     };
   }, []);
 
+  // Bidirectional Live Sync Poller (Left DSH/Codex/Claude AI -> Right Workbench auto-sync!)
+  useEffect(() => {
+    if (!connected) return;
+    let busy = false;
+    const timer = window.setInterval(async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        const res = await callTool<SyncPollResponse>('app_poll_sync', {
+          since_seq: lastSyncSeqRef.current,
+        });
+        if (!res) return;
+        if (res.seq > lastSyncSeqRef.current) {
+          lastSyncSeqRef.current = res.seq;
+        }
+        if (res.changed && res.event) {
+          const ev = res.event;
+          setRelayPrompt(null);
+          if (ev.action === 'modules_saved' || ev.action === 'navigate') {
+            setAiSplitting(false);
+            if (ev.view_mode === 'modular') {
+              setSidebarOpen(false);
+            }
+            await refreshRef.current(
+              ev.file_path || activeFileRef.current?.rel_path,
+              ev.page || undefined,
+              ev.tab || 'slides',
+              ev.view_mode || undefined,
+            );
+            if (ev.message) toastRef.current(ev.message);
+          } else if (ev.action === 'catalog_changed' || ev.action === 'refresh') {
+            await refreshRef.current(
+              activeFileRef.current?.rel_path,
+              undefined,
+              undefined,
+              undefined,
+            );
+            if (ev.message) toastRef.current(ev.message);
+          }
+        }
+      } catch {
+        // ignore transient network errors while polling
+      } finally {
+        busy = false;
+      }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [connected, callTool]);
+
   // Poll SQLite while AI is actively analyzing modules so UI switches automatically once AI calls save_courseware_modules
   useEffect(() => {
     if (!aiSplitting || !activeFile) return;
@@ -698,7 +753,7 @@ export default function AppView() {
   }, [pomoRunning, activeFile, callTool, showToast]);
 
   const sendToAgent = useCallback(
-    async (text: string, liveHint?: string): Promise<boolean> => {
+    async (text: string, liveHint?: string, shortCmd = '讲当前页'): Promise<boolean> => {
       const app = mcpRef.current;
       if (app && canMessage) {
         try {
@@ -710,22 +765,25 @@ export default function AppView() {
           else showToast('已发送给左侧 Antigravity');
           return true;
         } catch {
-          // fall through to copy
+          // fall through to cross-client relay
         }
       }
+      let copied = false;
       try {
         await navigator.clipboard.writeText(text);
-        showToast(
-          standaloneWeb
-            ? '已复制精讲指令，直接粘贴到 Codex / DeepSeek Harness / 终端对话即可开讲'
-            : '全屏模式已复制指令，请粘贴到左侧对话发送',
-        );
+        copied = true;
       } catch {
-        showToast('请从右侧边栏「+」打开面板以直接联动对话');
+        copied = false;
       }
+      setRelayPrompt({
+        title: copied ? '指令已复制 · 粘贴到左侧 DSH / Codex 即可联动' : '请复制指令发给左侧 DSH / Codex',
+        prompt: text,
+        shortCmd,
+      });
+      if (liveHint) flashTeachingNotice(liveHint);
       return false;
     },
-    [canMessage, flashTeachingNotice, showToast, standaloneWeb],
+    [canMessage, flashTeachingNotice, showToast],
   );
 
   // Dynamic folder picker, switching & live catalog refresh
@@ -828,11 +886,23 @@ export default function AppView() {
     return savedModules.find((m) => curPage >= m.start_page && curPage <= m.end_page) || savedModules[0];
   }, [savedModules, renderedPage]);
 
+  // Continuously sync current active file/page/module/tab to SQLite so DSH/Codex can read it via get_active_study_context()
+  useEffect(() => {
+    if (!connected) return;
+    void callTool('app_set_active_context', {
+      rel_path: activeFile?.rel_path || '',
+      page: renderedPage?.page || activeFile?.last_page || 1,
+      total_pages: renderedPage?.total_pages || activeFile?.total_pages || 0,
+      view_mode: slideMode,
+      active_module_idx: activeModule?.index || 0,
+      tab,
+    }).catch(() => {});
+  }, [connected, activeFile?.rel_path, renderedPage?.page, renderedPage?.total_pages, slideMode, activeModule?.index, tab, callTool]);
+
   // Trigger AI-powered progressive module splitting (ONLY on user click!)
   const handleTriggerAiSplit = async () => {
     if (!activeFile) return;
     preSplitSnapshotRef.current = JSON.stringify(savedModules);
-    setAiSplitting(true);
     const courseName = activeFile.rel_path.split('/')[0].replace(/^\d+_/, '');
     const prompt =
       `【阿B的学习之旅 · AI 智能拆模块】\n` +
@@ -843,10 +913,16 @@ export default function AppView() {
       `1. save_courseware_modules(file_path="${activeFile.rel_path}", modules=[...])\n` +
       `2. open_study_journey(file_path="${activeFile.rel_path}", page=1, view_mode="modular")\n` +
       `这样我的右侧工作台会自动切换到全套模块化精讲界面！`;
-    const sent = await sendToAgent(prompt);
+    if (canMessage) {
+      setAiSplitting(true);
+    }
+    const sent = await sendToAgent(
+      prompt,
+      '等待左侧 AI 拆模块，拆完后右侧将自动切入全套模块路线图',
+      '拆模块',
+    );
     if (!sent) {
-      // In global view, user needs to paste manually, keep waiting indicator visible with manual refresh button
-      showToast('指令已复制，粘贴给 Antigravity 拆完后点「刷新查看」即可切换');
+      setAiSplitting(false);
     }
   };
 
@@ -870,6 +946,7 @@ export default function AppView() {
     void sendToAgent(
       prompt,
       `正在以「${modeLabel}」模式读取「模块 ${mod.index} · ${mod.title}」高清页图并组织精讲`,
+      '讲本模块',
     );
   };
 
@@ -887,7 +964,7 @@ export default function AppView() {
       `课程：${courseName}\n` +
       `课件：${activeFile.rel_path}（第 ${renderedPage.page} / ${renderedPage.total_pages} 页）${imgHint}${snippet}\n\n` +
       buildModePromptBlock(teachingMode, 'page');
-    void sendToAgent(prompt, `正在以「${modeLabel}」模式看图精讲第 ${renderedPage.page} 页`);
+    void sendToAgent(prompt, `正在以「${modeLabel}」模式看图精讲第 ${renderedPage.page} 页`, '讲当前页');
   };
 
   const handleQuiz = (mod?: StudyModule | null) => {
@@ -899,7 +976,7 @@ export default function AppView() {
         `课程：${courseName}\n` +
         `课件：${activeFile.rel_path} · 模块 ${mod.index}「${mod.title}」（P${mod.start_page}–P${mod.end_page}）\n\n` +
         `请围绕本模块知识点由浅入深出 3 道自测题（先不要给答案！），等我作答后逐题批改，做错的直接用 add_mistake_card 收入错题本。`;
-      void sendToAgent(prompt, `正在为模块 ${mod.index} 生成 3 道由浅入深自测题…`);
+      void sendToAgent(prompt, `正在为模块 ${mod.index} 生成 3 道由浅入深自测题…`, '出3题');
       return;
     }
     const imgHint = renderedPage.image_path
@@ -910,7 +987,7 @@ export default function AppView() {
       `课程：${courseName}\n` +
       `课件：${activeFile.rel_path}（第 ${renderedPage.page} 页）${imgHint}\n\n` +
       `请围绕本页知识点由浅入深出 3 道自测题（先不要给答案！），等我作答后逐题批改讲解，把我做错或模糊的题直接用 add_mistake_card 收入错题本。`;
-    void sendToAgent(prompt, `正在为第 ${renderedPage.page} 页生成 3 道自测题…`);
+    void sendToAgent(prompt, `正在为第 ${renderedPage.page} 页生成 3 道自测题…`, '出3题');
   };
 
   const handleToggleModuleDone = async (e: React.MouseEvent, modIdx: number) => {
@@ -2812,6 +2889,39 @@ export default function AppView() {
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {relayPrompt && (
+          <div className="relay-card">
+            <div className="relay-head">
+              <span className="relay-title">
+                <span className="relay-live-dot" />
+                <span>{relayPrompt.title}</span>
+              </span>
+            </div>
+            <p className="relay-hint">
+              当前处于独立浏览器 / DSH / Codex 联动模式：直接按 <strong>Ctrl+V</strong> 粘贴到左侧对话发送；以后甚至不用点按钮，直接在左侧发短指令{' '}
+              <span className="relay-short-cmd">{relayPrompt.shortCmd}</span>，AI 会自动读取你右侧当前页，执行完毕后右侧将自动实时切换！
+            </p>
+            <div className="relay-actions">
+              <button
+                className="btn btn-subtle-accent"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(relayPrompt.prompt);
+                    showToast('已重新复制到剪贴板');
+                  } catch {
+                    showToast('复制失败，请手动在左侧发短指令');
+                  }
+                }}
+              >
+                重新复制指令
+              </button>
+              <button className="btn" onClick={() => setRelayPrompt(null)}>
+                知道了
+              </button>
             </div>
           </div>
         )}

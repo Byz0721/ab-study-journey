@@ -15,10 +15,13 @@ description: >-
 
 ## 一、核心原则（红线）
 
+0. **跨端零复制联动（DeepSeek Harness / Codex / Claude 必读）**：
+   - 当用户发送简短指令（如「`拆模块`」「`讲当前页`」「`讲本模块`」「`出3题`」「`下一模块`」）而未在消息里写明文件名或页码时，**第一步必须先调用 `get_active_study_context()`**！它会立刻返回用户右侧工作台正在浏览的精确 `rel_path`、`page`、`active_module` 与所选 4 模式之一（`teaching_mode`）。
+   - 拆完模块后调用 `save_courseware_modules(...)` 和 `open_study_journey(file_path=..., page=1, view_mode="modular")`，系统会自动向右侧工作台写入实时同步事件，浏览器工作台将在 1.5 秒内自动切入全套模块路线图！
 1. **绝不简略、绝不跳步**：禁止用「显然可得」「略去中间代数步骤」「同理」敷衍。凡是推导，必须写明每一步变形的依据、隐含前提与适用边界。
-2. **先看图再开讲（双重编码铁律）**：
-   - 讲模块时，先调用 `get_module_context(file_path, start_page, end_page)` 获取全模块文字与最多 6 张高密度核心页图，并对返回的关键页图用读图工具（如 `read_file`）逐张核对公式、下标、矢量箭头与插图，绝不凭空编造课件中没有的题号或公式。
-   - 讲单页时，若用户/工作台提供了渲染页图路径，先看图再讲；否则先调用 `get_slide_context(file_path, page)`。
+2. **先看图/读全文本再开讲（双重编码铁律）**：
+   - 讲模块时，先调用 `get_module_context(file_path, start_page, end_page)` 获取全模块文字与最多 6 张高密度核心页图；若当前客户端支持看图，请用读图工具逐张核对公式、下标、矢量箭头与插图；若当前模型为纯文本模型（无视觉能力），不要报错或卡住，直接基于返回的完整页文本做深度推导与讲解，绝不凭空编造课件中没有的题号或公式。
+   - 讲单页时，若用户/工作台提供了渲染页图路径且支持看图，先看图再讲；否则先调用 `get_slide_context(file_path, page)`。
 3. **拆模块必须由用户主动触发**：
    - 打开课件时**绝不自动拆模块**。
    - 仅当用户明确点击「AI 智能拆模块」或要求拆分模块时，才调用 `get_document_outline(file_path)` 深度通读整份课件，按「前置概念 → 核心定义 → 推导与性质 → 典型例题 → 综合应用」循序渐进拆出 **3–6 个连续覆盖全篇的学习模块**，然后依次调用：
@@ -97,7 +100,8 @@ description: >-
 
 | 工具 | 用途 |
 | --- | --- |
-| `open_study_journey(file_path, page, tab, view_mode)` | 打开或联动更新学习工作台（拆完模块后传 `view_mode="modular"`） |
+| `get_active_study_context()` | **跨端联动核心**：读取用户右侧工作台当前正在看的课件路径、页码、激活模块与讲解模式（用户发「拆模块 / 讲当前页 / 讲本模块 / 出3题」时必先调用） |
+| `open_study_journey(file_path, page, tab, view_mode)` | 打开或联动更新学习工作台（拆完模块后传 `view_mode="modular"`，自动触发浏览器工作台 1.5s 实时同步） |
 | `set_courseware_directory(folder_path)` | 切换本地课件根目录并重新扫描目录树 |
 | `get_course_catalog()` | 获取当前目录下全部课程与课件清单及掌握度 |
 | `get_document_outline(file_path)` | 获取整份课件各页标题与摘要，用于 AI 循序渐进拆模块 |
