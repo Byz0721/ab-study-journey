@@ -9,7 +9,9 @@ import re
 import sqlite3
 import uuid
 import zipfile
-from pathlib import Path
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 DATA_DIR = Path(os.environ.get("AB_STUDY_DATA_DIR") or (Path.home() / ".ab-study-journey" / "data"))
@@ -30,11 +32,16 @@ def ensure_dirs() -> None:
         d.mkdir(parents=True, exist_ok=True)
 
 
-def _connect() -> sqlite3.Connection:
+@contextmanager
+def _connect() -> Iterator[sqlite3.Connection]:
     ensure_dirs()
     conn = sqlite3.connect(str(DB_PATH), timeout=15)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
@@ -332,6 +339,45 @@ def _root_scope_prefix(root: Path | None = None) -> str:
 def _scoped_rel_key(rel_path: str, root: Path | None = None) -> str:
     rel_norm = rel_path.replace("\\", "/")
     return f"{_root_scope_prefix(root)}::{rel_norm}"
+
+
+def _batch_draft_key(root: str) -> str:
+    if not Path(root).is_absolute():
+        raise ValueError("课件库路径必须是绝对路径")
+    return f"batch_draft:{_root_scope_prefix(Path(root))}"
+
+
+def get_batch_draft(root: str) -> dict[str, Any]:
+    return json.loads(get_setting(_batch_draft_key(root), '{"revision":0,"draft":null}'))
+
+
+def save_batch_draft(root: str, revision: int, draft: dict[str, Any] | None) -> dict[str, Any]:
+    key = _batch_draft_key(root)
+    if draft is not None:
+        mode = draft["mode"]
+        if mode not in VALID_TEACHING_MODES:
+            raise ValueError("未知的讲解模式")
+        paths = list(dict.fromkeys(draft["paths"]))
+        for value in paths:
+            path = PurePosixPath(value)
+            if path.is_absolute() or not path.name or ".." in path.parts or "\\" in value:
+                raise ValueError("课件清单必须使用课件库下的相对路径")
+        draft = {"paths": paths, "request": draft["request"], "mode": mode}
+
+    init_db()
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+        current = json.loads(row["value"]) if row else {"revision": 0, "draft": None}
+        if current["revision"] != revision:
+            return {"saved": False, **current}
+        updated = {"revision": revision + 1, "draft": draft}
+        conn.execute(
+            """INSERT INTO app_settings(key, value, updated_at) VALUES (?, ?, ?)
+               ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
+            (key, json.dumps(updated, ensure_ascii=False), _now_iso()),
+        )
+        return {"saved": True, **updated}
 
 
 def _now_iso() -> str:

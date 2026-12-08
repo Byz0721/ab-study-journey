@@ -34,11 +34,15 @@ import {
   Search,
   SkipForward,
   Sparkles,
+  SquareCheck,
   Sun,
   Target,
   Trash2,
 } from 'lucide-react';
 import { MathMarkdown } from './MathMarkdown';
+import { BatchDraftStatus, BatchSelectionCheckbox, BatchStudyDialog, BatchTreeChevron } from './BatchStudy';
+import { useBatchDraft } from './useBatchDraft';
+import { StudyVisual, type StudyVisualData } from './StudyVisual';
 import type {
   BootstrapPayload,
   CourseFile,
@@ -147,6 +151,7 @@ interface FolderTreeNode {
   name: string;
   folders: FolderTreeNode[];
   files: CourseFile[];
+  filePaths: string[];
   totalCount: number;
   masteredCount: number;
 }
@@ -159,15 +164,20 @@ function splitGroupSegments(group: string): string[] {
     .filter((s) => Boolean(s) && s !== '根目录');
 }
 
-function buildFolderTree(courseName: string, files: CourseFile[]): { rootFiles: CourseFile[]; folders: FolderTreeNode[] } {
+function buildFolderTree(
+  courseName: string,
+  files: CourseFile[],
+  query: string,
+): { rootFiles: CourseFile[]; folders: FolderTreeNode[] } {
   const rootFiles: CourseFile[] = [];
   const rootMap = new Map<string, FolderTreeNode>();
   const childMaps = new WeakMap<FolderTreeNode, Map<string, FolderTreeNode>>();
 
   for (const file of files) {
+    const visible = !query || file.name.toLowerCase().includes(query) || file.group.toLowerCase().includes(query);
     const segs = splitGroupSegments(file.group);
     if (segs.length === 0) {
-      rootFiles.push(file);
+      if (visible) rootFiles.push(file);
       continue;
     }
     let currentMap = rootMap;
@@ -184,6 +194,7 @@ function buildFolderTree(courseName: string, files: CourseFile[]): { rootFiles: 
           name: seg,
           folders: [],
           files: [],
+          filePaths: [],
           totalCount: 0,
           masteredCount: 0,
         };
@@ -191,30 +202,32 @@ function buildFolderTree(courseName: string, files: CourseFile[]): { rootFiles: 
         childMaps.set(existing, new Map());
         if (currentList) currentList.push(existing);
       }
+      existing.filePaths.push(file.rel_path);
       node = existing;
       currentMap = childMaps.get(existing)!;
       currentList = existing.folders;
     }
 
-    if (node) {
+    if (node && visible) {
       node.files.push(file);
     }
   }
 
-  const finalize = (n: FolderTreeNode): void => {
+  const finalize = (n: FolderTreeNode): boolean => {
     let total = n.files.length;
     let mastered = n.files.filter((f) => f.status === 'mastered').length;
-    for (const child of n.folders) {
-      finalize(child);
+    n.folders = n.folders.filter((child) => {
+      if (!finalize(child)) return false;
       total += child.totalCount;
       mastered += child.masteredCount;
-    }
+      return true;
+    });
     n.totalCount = total;
     n.masteredCount = mastered;
+    return total > 0;
   };
 
-  const folders = Array.from(rootMap.values());
-  for (const f of folders) finalize(f);
+  const folders = Array.from(rootMap.values()).filter(finalize);
   return { rootFiles, folders };
 }
 
@@ -247,6 +260,10 @@ export default function AppView() {
   const mcpRef = useRef<McpApp | null>(null);
   const [connected, setConnected] = useState(false);
   const [canMessage, setCanMessage] = useState(false);
+  const [dshVisuals, setDshVisuals] = useState(false);
+  const [visual, setVisual] = useState<StudyVisualData | null>(null);
+  const [visualOpen, setVisualOpen] = useState(false);
+  const visualId = useRef('');
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [toast, setToast] = useState<string>('');
 
@@ -273,6 +290,17 @@ export default function AppView() {
   // Slide browser state
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [search, setSearch] = useState('');
+  const [batchRoot, setBatchRoot] = useState<string | null>(null);
+  const [batchDialogOpen, setBatchDialogOpen] = useState(false);
+  const catalogRoot = data?.catalog.root ?? '';
+  const batchActive = batchRoot !== null && batchRoot === catalogRoot;
+  const endBatchSelection = useCallback(() => {
+    setBatchRoot(null);
+    setBatchDialogOpen(false);
+  }, []);
+  useEffect(() => {
+    if (batchRoot !== null && batchRoot !== catalogRoot) endBatchSelection();
+  }, [batchRoot, catalogRoot, endBatchSelection]);
   const [expandedCourses, setExpandedCourses] = useState<Record<string, boolean>>({});
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
   const [activeFile, setActiveFile] = useState<CourseFile | null>(null);
@@ -377,6 +405,18 @@ export default function AppView() {
     }
     return null;
   }, []);
+
+  const batch = useBatchDraft(catalogRoot, connected, callTool);
+  const batchPaths = useMemo(() => new Set(batch.draft?.paths ?? []), [batch.draft?.paths]);
+  const batchFiles = useMemo(
+    () => (data?.catalog.courses ?? []).flatMap((course) => course.files.filter((file) => batchPaths.has(file.rel_path))),
+    [batchPaths, data?.catalog.courses],
+  );
+  const missingBatchFiles = useMemo(() => {
+    const found = new Set(batchFiles.map((file) => file.rel_path));
+    return [...batchPaths].filter((path) => !found.has(path));
+  }, [batchFiles, batchPaths]);
+  const batchDraft = batch.draft ?? { paths: [], request: '', mode: teachingMode };
 
   const fetchSavedModules = useCallback(
     async (relPath: string): Promise<SavedModulesResponse | null> => {
@@ -557,7 +597,7 @@ export default function AppView() {
       };
     }
 
-    const app = new McpApp({ name: '阿B的学习之旅', version: '2.0.0' }, {});
+    const app = new McpApp({ name: '阿B的学习之旅', version: '2.2.0' }, { availableDisplayModes: ['inline', 'fullscreen'] });
     mcpRef.current = app;
 
     app.ontoolresult = (result) => {
@@ -593,8 +633,9 @@ export default function AppView() {
         if (ctx?.styles?.variables) {
           applyHostStyleVariables(ctx.styles.variables);
         }
-        const caps = app.getHostCapabilities() as Record<string, unknown> | undefined;
+        const caps = app.getHostCapabilities();
         setCanMessage(Boolean(caps?.message));
+        setDshVisuals(Boolean(caps?.experimental?.['studyjourney/dsh']));
         void refreshRef.current();
       })
       .catch((err) => {
@@ -607,6 +648,35 @@ export default function AppView() {
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!dshVisuals) return;
+    let active = true;
+    let pending = false;
+    async function checkVisual() {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const result = await callTool<{ visual: StudyVisualData | null }>('app_get_study_visual', {
+          after_id: visualId.current,
+        });
+        if (active && result?.visual) {
+          const reopen = visualId.current !== '';
+          visualId.current = result.visual.id;
+          setVisual(result.visual);
+          if (reopen) showToast('新示意图已生成，点击顶部「示意图」查看');
+          else showToast('点击顶部「示意图」查看配图');
+        }
+      } catch {
+        // The toolbar shows the last successful visual across transient reconnects.
+      } finally {
+        pending = false;
+      }
+    }
+    void checkVisual();
+    const timer = window.setInterval(() => void checkVisual(), 2000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [dshVisuals, callTool, showToast]);
 
   // Bidirectional Live Sync Poller (Left DSH/Codex/Claude AI -> Right Workbench auto-sync!)
   useEffect(() => {
@@ -712,7 +782,7 @@ export default function AppView() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (tab !== 'slides' || !activeFile || !renderedPage || pageLoading || aiSplitting) return;
-      if (mistakeModalOpen || noteModalOpen) return;
+      if (mistakeModalOpen || noteModalOpen || visualOpen || (batchActive && batchDialogOpen)) return;
       const elTag = (e.target as HTMLElement | null)?.tagName;
       if (elTag === 'INPUT' || elTag === 'TEXTAREA' || elTag === 'SELECT') return;
       if (e.key === 'ArrowLeft' && renderedPage.page > 1) {
@@ -725,7 +795,7 @@ export default function AppView() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [tab, activeFile, renderedPage, pageLoading, aiSplitting, mistakeModalOpen, noteModalOpen, loadPage]);
+  }, [tab, activeFile, renderedPage, pageLoading, aiSplitting, mistakeModalOpen, noteModalOpen, visualOpen, batchActive, batchDialogOpen, loadPage]);
 
   // Pomodoro tick
   useEffect(() => {
@@ -750,19 +820,32 @@ export default function AppView() {
   }, [pomoRunning, activeFile, callTool, showToast]);
 
   const sendToAgent = useCallback(
-    async (text: string, liveHint?: string, shortCmd = '讲当前页'): Promise<boolean> => {
+    async (
+      text: string,
+      liveHint?: string,
+      shortCmd = '讲当前页',
+      reportFailure?: (message: string, manualPrompt?: string) => void,
+    ): Promise<boolean> => {
       const app = mcpRef.current;
+      const report = reportFailure ?? showToast;
       if (app && canMessage) {
         try {
-          await app.sendMessage({
+          const extended = app.getHostCapabilities()?.experimental?.['openai/message'];
+          const result = await app.sendMessage({
             role: 'user',
             content: [{ type: 'text', text }],
+            ...(extended && { _meta: { 'openai/message': { target: 'active', send: true } } }),
           });
+          if (result.isError) {
+            report('当前聊天未接受这条指令，请稍后重试');
+            return false;
+          }
           if (liveHint) flashTeachingNotice(liveHint);
-          else showToast('已发送给左侧 Antigravity');
+          else showToast('已发送到当前聊天');
           return true;
-        } catch {
-          // fall through to cross-client relay
+        } catch (error) {
+          report(`请检查当前聊天是否收到指令：${error instanceof Error ? error.message : String(error)}`);
+          return false;
         }
       }
       let copied = false;
@@ -772,16 +855,48 @@ export default function AppView() {
       } catch {
         copied = false;
       }
+      if (reportFailure) {
+        reportFailure(
+          copied ? '指令已复制。请粘贴到 Codex 聊天并发送。' : '请手动复制下面的完整指令，粘贴到 Codex 聊天并发送。',
+          copied ? undefined : text,
+        );
+        return false;
+      }
       setRelayPrompt({
         title: copied ? '指令已复制 · 粘贴到左侧 DSH / Codex 即可联动' : '请复制指令发给左侧 DSH / Codex',
         prompt: text,
         shortCmd,
       });
-      if (liveHint) flashTeachingNotice(liveHint);
       return false;
     },
     [canMessage, flashTeachingNotice, showToast],
   );
+
+  const handleSendBatch = async (
+    request: string,
+    mode: TeachingModeKey,
+    reportFailure: (message: string, manualPrompt?: string) => void,
+  ) => {
+    if (batchFiles.length === 0) return;
+    const revision = await batch.flush();
+    if (revision === null) {
+      reportFailure('草稿尚未保存，请处理保存提示后再发送。');
+      return;
+    }
+    const style = TEACHING_MODES.find((item) => item.key === mode)!;
+    const files = batchFiles.map((file) => `- ${JSON.stringify(file.rel_path)}`).join('\n');
+    const prompt =
+      `【阿B的学习之旅 · 批量课件研习】\n` +
+      `课件库：${catalogRoot}\n` +
+      `选中的课件（${batchFiles.length} 份，路径相对于课件库）：\n${files}\n\n` +
+      `讲解模式：${style.label}。如果任务涉及复习或讲解，请按这个方式进行：${style.tip}。\n` +
+      `请以以上文件清单为范围。先根据操作要求读取所需内容，可用 get_document_outline 获取提纲，再按需读取相关页；引用时标明文件与页码。如果当前课件库已切换，或有文件无法读取，请指出具体文件。\n\n` +
+      `我的操作要求：\n${request}`;
+    if (await sendToAgent(prompt, undefined, undefined, reportFailure)) {
+      batch.clear(revision);
+      endBatchSelection();
+    }
+  };
 
   // Dynamic folder picker, switching & live catalog refresh
   const applyNewCatalogPayload = useCallback(
@@ -885,7 +1000,7 @@ export default function AppView() {
 
   // Continuously sync current active file/page/module/tab to SQLite so DSH/Codex can read it via get_active_study_context()
   useEffect(() => {
-    if (!connected) return;
+    if (!connected || !activeFile) return;
     void callTool('app_set_active_context', {
       rel_path: activeFile?.rel_path || '',
       page: renderedPage?.page || activeFile?.last_page || 1,
@@ -931,6 +1046,9 @@ export default function AppView() {
     const allModulesOverview = savedModules
       .map((m) => `M${m.index}「${m.title}」(P${m.start_page}-P${m.end_page})`)
       .join(' → ');
+    const contextHint = dshVisuals
+      ? '获取模块提取的全文；支持看图时再核对公式和例题页图。文字不足以核实图片内容时，请标出对应页码。'
+      : '读全本模块文字并用 read_file 查看所有关键公式/例题高清图。';
     const prompt =
       `【阿B的学习之旅 · 按模块精讲 · ${modeLabel}】\n` +
       `课程：${courseName}\n` +
@@ -938,11 +1056,11 @@ export default function AppView() {
       `当前模块：模块 ${mod.index}「${mod.title}」（第 ${mod.start_page}–${mod.end_page} 页，共 ${mod.page_count} 页）\n` +
       (mod.goal ? `学习目标：${mod.goal}\n` : '') +
       (allModulesOverview ? `循序渐进路线：${allModulesOverview}\n` : '') +
-      `\n请先调用 get_module_context(file_path="${activeFile.rel_path}", start_page=${mod.start_page}, end_page=${mod.end_page}) 读全本模块文字并用 read_file 查看所有关键公式/例题高清图，然后严格按以下风格深度讲解：\n\n` +
+      `\n请先调用 get_module_context(file_path="${activeFile.rel_path}", start_page=${mod.start_page}, end_page=${mod.end_page}) ${contextHint} 然后按以下风格深度讲解：\n\n` +
       buildModePromptBlock(teachingMode, 'module');
     void sendToAgent(
       prompt,
-      `正在以「${modeLabel}」模式读取「模块 ${mod.index} · ${mod.title}」高清页图并组织精讲`,
+      `正在以「${modeLabel}」模式读取「模块 ${mod.index} · ${mod.title}」并组织精讲`,
       '讲本模块',
     );
   };
@@ -952,7 +1070,9 @@ export default function AppView() {
     if (!activeFile || !renderedPage) return;
     const courseName = activeFile.rel_path.split('/')[0].replace(/^\d+_/, '');
     const modeLabel = TEACHING_MODES.find((m) => m.key === teachingMode)?.label || '直觉沉浸';
-    const imgHint = renderedPage.image_path
+    const imgHint = dshVisuals
+      ? '\n请先通过 get_slide_context 读取本页。右侧已显示原课件；文字无法确认的图示或公式请标明证据不足。'
+      : renderedPage.image_path
       ? `\n高清渲染页图路径：${renderedPage.image_path}（请先用 read_file 查看该图以确保公式与插图无遗漏）`
       : '';
     const snippet = renderedPage.text ? `\n\n本页提取文字：\n${renderedPage.text.slice(0, 1800)}` : '';
@@ -961,7 +1081,7 @@ export default function AppView() {
       `课程：${courseName}\n` +
       `课件：${activeFile.rel_path}（第 ${renderedPage.page} / ${renderedPage.total_pages} 页）${imgHint}${snippet}\n\n` +
       buildModePromptBlock(teachingMode, 'page');
-    void sendToAgent(prompt, `正在以「${modeLabel}」模式看图精讲第 ${renderedPage.page} 页`, '讲当前页');
+    void sendToAgent(prompt, `正在以「${modeLabel}」模式精讲第 ${renderedPage.page} 页`, '讲当前页');
   };
 
   const handleQuiz = (mod?: StudyModule | null) => {
@@ -976,7 +1096,9 @@ export default function AppView() {
       void sendToAgent(prompt, `正在为模块 ${mod.index} 生成 3 道由浅入深自测题…`, '出3题');
       return;
     }
-    const imgHint = renderedPage.image_path
+    const imgHint = dshVisuals
+      ? '\n先用 get_slide_context 读取本页，按能从课件核实的知识点出题。'
+      : renderedPage.image_path
       ? `\n高清渲染页图路径：${renderedPage.image_path}（请先 read_file 看图）`
       : '';
     const prompt =
@@ -1255,15 +1377,42 @@ export default function AppView() {
   const ringCircumference = 2 * Math.PI * 5.5;
   const isModularUI = slideMode === 'modular' && savedModules.length > 0 && Boolean(activeFile);
 
+  const toggleBatchPaths = (paths: string[]) => {
+    const next = new Set(batchPaths);
+    const remove = paths.every((path) => next.has(path));
+    for (const path of paths) {
+      if (remove) next.delete(path);
+      else next.add(path);
+    }
+    batch.update({ ...batchDraft, paths: [...next] });
+  };
+
+  const renderBatchCheckbox = (paths: string[], label: string) => {
+    const count = paths.filter((path) => batchPaths.has(path)).length;
+    return (
+      <BatchSelectionCheckbox
+        label={label}
+        checked={count === paths.length}
+        partial={count > 0 && count < paths.length}
+        onChange={() => toggleBatchPaths(paths)}
+      />
+    );
+  };
+
   const renderTreeFileRow = (file: CourseFile) => {
     const isActive = activeFile?.rel_path === file.rel_path;
+    const selected = batchPaths.has(file.rel_path);
     return (
       <div
         key={file.rel_path}
-        className={`file-row ${isActive ? 'active' : ''}`}
-        onClick={() => void loadPage(file, file.last_page || 1, 'reader')}
+        className={`file-row ${(batchActive ? selected : isActive) ? 'active' : ''}`}
+        onClick={() => {
+          if (batchActive) toggleBatchPaths([file.rel_path]);
+          else void loadPage(file, file.last_page || 1, 'reader');
+        }}
         title={file.rel_path}
       >
+        {batchActive && renderBatchCheckbox([file.rel_path], `选择文件 ${file.name}`)}
         <span className={`status-dot ${file.status}`} />
         <span className="file-name">{file.stem}</span>
         <span className="ext-pill">{file.ext}</span>
@@ -1294,7 +1443,7 @@ export default function AppView() {
             }
             title={folder.name}
           >
-            <ChevronRight size={12} className={`chevron-icon ${isFolderOpen ? 'open' : ''}`} />
+            <BatchTreeChevron label={folder.name} open={isFolderOpen} size={12} interactive={batchActive} />
             {isFolderOpen ? (
               <FolderOpen size={13} className="folder-icon open" />
             ) : (
@@ -1302,9 +1451,10 @@ export default function AppView() {
             )}
             <span className="folder-name">{folder.name}</span>
             <span className="folder-count">{folder.totalCount}</span>
+            {batchActive && renderBatchCheckbox(folder.filePaths, `选择文件夹 ${folder.name}（${folder.filePaths.length} 份课件）`)}
           </div>
 
-          <div className={`accordion-body ${isFolderOpen ? 'open' : ''}`}>
+          <div className={`accordion-body ${isFolderOpen ? 'open' : ''}`} inert={batchActive && !isFolderOpen}>
             <div className="accordion-inner tree-branch">
               {folder.folders.length > 0 && renderFolderNodes(folder.folders, searchActive, depth + 1)}
               {folder.files.map(renderTreeFileRow)}
@@ -1325,7 +1475,7 @@ export default function AppView() {
             </div>
           </div>
           <h3 style={{ margin: 0, fontSize: 17, letterSpacing: '-0.02em' }}>
-            Antigravity 正在按知识点循序渐进拆分模块…
+            正在按知识点拆分模块…
           </h3>
           <p style={{ margin: 0, fontSize: 12.8, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
             已把整份课件发给左侧 AI 深度通读。拆分完成后，右侧会自动切换为全套「模块化精讲路线图」界面。
@@ -1459,6 +1609,11 @@ export default function AppView() {
           </nav>
 
           <div className="top-widgets">
+            {visual && (
+              <button className="pill" onClick={() => setVisualOpen(true)}>
+                <Eye size={13} /> <span>示意图</span>
+              </button>
+            )}
             <button className="pill" onClick={() => setTab('overview')} title="管理考试倒计时">
               <Calendar size={13} />
               <span>
@@ -1795,6 +1950,17 @@ export default function AppView() {
                       </span>
                       <div className="sidebar-head-actions">
                         <button
+                          className={`btn batch-toggle ${batchActive ? 'btn-subtle-accent' : ''}`}
+                          aria-pressed={batchActive}
+                          disabled={!batch.ready || (!data?.catalog.total_files && !batch.draft)}
+                          onClick={() => {
+                            if (batchActive) endBatchSelection();
+                            else setBatchRoot(catalogRoot);
+                          }}
+                        >
+                          <SquareCheck size={12} /> {batchActive ? '退出多选' : batch.draft ? '继续草稿' : '批量选择'}
+                        </button>
+                        <button
                           className="icon-btn"
                           onClick={() => {
                             setFolderInput(data?.courseware_root || data?.catalog.root || '');
@@ -1843,19 +2009,14 @@ export default function AppView() {
                       {loading && !data && <div className="empty-state">正在扫描本地课件库...</div>}
                       {data?.catalog.courses.map((course, idx) => {
                         const q = search.trim().toLowerCase();
-                        const visibleFiles = q
-                          ? course.files.filter(
-                              (f) => f.name.toLowerCase().includes(q) || f.group.toLowerCase().includes(q),
-                            )
-                          : course.files;
-                        if (q && visibleFiles.length === 0) return null;
+                        const { rootFiles, folders } = buildFolderTree(course.name, course.files, q);
+                        if (q && rootFiles.length === 0 && folders.length === 0) return null;
                         const isOpen = Boolean(expandedCourses[course.name]) || Boolean(q);
                         const dotColor = getSubjectColor(idx);
                         const isActiveCourse = Boolean(activeFile?.rel_path.startsWith(`${course.name}/`));
                         const coursePct = course.file_count
                           ? Math.round((course.mastered_count / course.file_count) * 100)
                           : 0;
-                        const { rootFiles, folders } = buildFolderTree(course.name, visibleFiles);
 
                         return (
                           <div
@@ -1869,13 +2030,17 @@ export default function AppView() {
                               }
                             >
                               <span className="course-title-wrap">
-                                <ChevronRight size={13} className={`chevron-icon ${isOpen ? 'open' : ''}`} />
+                                <BatchTreeChevron label={course.display_name} open={isOpen} size={13} interactive={batchActive} />
                                 <span className="subject-dot" style={{ background: dotColor }} />
                                 <span className="course-title-text">{course.display_name}</span>
                               </span>
                               <span className="course-meta-pill">
                                 {course.mastered_count}/{course.file_count}
                               </span>
+                              {batchActive && renderBatchCheckbox(
+                                course.files.map((file) => file.rel_path),
+                                `选择课程 ${course.display_name}（${course.file_count} 份课件）`,
+                              )}
                             </div>
 
                             {coursePct > 0 && (
@@ -1884,7 +2049,7 @@ export default function AppView() {
                               </div>
                             )}
 
-                            <div className={`accordion-body ${isOpen ? 'open' : ''}`}>
+                            <div className={`accordion-body ${isOpen ? 'open' : ''}`} inert={batchActive && !isOpen}>
                               <div className="accordion-inner course-branch">
                                 {renderFolderNodes(folders, Boolean(q), 0)}
                                 {rootFiles.map(renderTreeFileRow)}
@@ -1894,6 +2059,26 @@ export default function AppView() {
                         );
                       })}
                     </div>
+                    {batchActive && (
+                      <div className="batch-shelf">
+                        <BatchDraftStatus batch={batch} />
+                        {missingBatchFiles.length > 0 && (
+                          <div className="batch-feedback">{missingBatchFiles.length} 份课件已移动或删除</div>
+                        )}
+                        <div className="batch-selection-bar">
+                          <span role="status">已选 {batchFiles.length} 份课件</span>
+                          {batch.draft && <button className="btn" onClick={() => batch.clear()}>清空</button>}
+                          <button
+                            className="btn btn-primary"
+                            disabled={!batchFiles.length && !missingBatchFiles.length}
+                            onClick={() => setBatchDialogOpen(true)}
+                          >
+                            下一步 <ArrowRight size={12} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {!batchActive && catalogRoot && batch.status === 'error' && <BatchDraftStatus batch={batch} />}
                   </aside>
 
                   <section className="stage view-enter" key="ui-reader">
@@ -2890,6 +3075,22 @@ export default function AppView() {
           </div>
         )}
 
+        {visual && visualOpen && <StudyVisual data={visual} theme={theme} close={() => setVisualOpen(false)} />}
+
+        {batchActive && (
+          <BatchStudyDialog
+            open={batchDialogOpen}
+            files={batchFiles}
+            missingFiles={missingBatchFiles}
+            modes={TEACHING_MODES}
+            draft={batchDraft}
+            batch={batch}
+            canMessage={canMessage}
+            onBack={() => setBatchDialogOpen(false)}
+            onSubmit={handleSendBatch}
+          />
+        )}
+
         {relayPrompt && (
           <div className="relay-card">
             <div className="relay-head">
@@ -2899,8 +3100,8 @@ export default function AppView() {
               </span>
             </div>
             <p className="relay-hint">
-              当前处于独立浏览器 / DSH / Codex 联动模式：直接按 <strong>Ctrl+V</strong> 粘贴到左侧对话发送；以后甚至不用点按钮，直接在左侧发短指令{' '}
-              <span className="relay-short-cmd">{relayPrompt.shortCmd}</span>，AI 会自动读取你右侧当前页，执行完毕后右侧将自动实时切换！
+              在 Codex 聊天右侧的插件菜单选择「阿B的学习之旅」，按钮即可直接发到当前聊天。使用独立网页时，可以粘贴指令，或在聊天中输入{' '}
+              <span className="relay-short-cmd">{relayPrompt.shortCmd}</span>。
             </p>
             <div className="relay-actions">
               <button

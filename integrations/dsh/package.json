@@ -1,0 +1,19 @@
+{
+  "name": "dsh-ab-study-journey",
+  "version": "1.0.0",
+  "description": "阿B的学习之旅 · DeepSeek Harness 右侧课件工作台",
+  "type": "module",
+  "exports": {
+    ".": "./host.js",
+    "./client": "./client.js"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-api-session-controller"
+      ]
+    }
+  }
+}

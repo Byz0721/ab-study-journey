@@ -3,8 +3,8 @@
 
 Supports:
   - antigravity : Native Antigravity Plugin (MCP App side pane + global view + SKILL.md)
-  - codex       : OpenAI Codex CLI (`codex mcp add` / ~/.codex/config.toml + SKILL.md)
-  - dsh         : DeepSeek Harness (`@deepseek-ai/dsh-mcp-client` YAML patch + dsh-mcp-mgr JSON)
+  - codex       : Codex desktop plugin, plus MCP and skill support for the CLI
+  - dsh         : DeepSeek Harness desktop sidebar, skill and optional MCP config snippets
   - claude      : Claude Code (`~/.claude.json` mcpServers + ~/.claude/skills/)
   - cursor      : Cursor IDE (`~/.cursor/mcp.json`)
   - web         : Launch standalone localhost Web Studio immediately
@@ -115,6 +115,36 @@ def install_antigravity(py: Path, data_dir: Path, courseware_dir: str) -> None:
     print("     Open Antigravity -> click '+' in the side pane -> choose 「阿B的学习之旅」!")
 
 
+def install_codex_plugin(cli: str, py: Path, env_map: dict[str, str]) -> None:
+    marketplace = REPO_ROOT / "configs" / "codex-marketplace"
+    plugin = marketplace / "plugins" / "ab-study-journey"
+    templates = REPO_ROOT / "integrations" / "codex"
+    files = (
+        (templates / "marketplace.json", marketplace / ".agents/plugins/marketplace.json"),
+        (templates / "plugin.json", plugin / ".codex-plugin/plugin.json"),
+        (LOGO_SRC, plugin / "assets/logo.svg"),
+        (SKILL_SRC, plugin / "skills/ab-study-tutor/SKILL.md"),
+    )
+    for source, destination in files:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+
+    transport = {"command": str(py), "args": [str(SERVER_SCRIPT)], "env": env_map}
+    (plugin / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"ab-study-journey": transport}}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    subprocess.run([cli, "plugin", "marketplace", "add", str(marketplace)], check=True)
+    subprocess.run([cli, "plugin", "add", "ab-study-journey@studyjourney-local"], check=True)
+    features = subprocess.run([cli, "features", "list"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    for line in features.stdout.splitlines():
+        fields = line.split()
+        if fields[:1] == ["enable_mcp_apps"] and fields[-1] == "false":
+            subprocess.run([cli, "features", "enable", "enable_mcp_apps"], check=True)
+            break
+    print("[ok] Installed the Codex conversation panel: 阿B的学习之旅")
+
+
 def install_codex(py: Path, data_dir: Path, courseware_dir: str) -> None:
     codex_dir = Path.home() / ".codex"
     skill_dst = codex_dir / "skills" / "ab-study-tutor"
@@ -124,6 +154,12 @@ def install_codex(py: Path, data_dir: Path, courseware_dir: str) -> None:
     env_map = _build_env_dict(data_dir, courseware_dir)
     codex_cli = shutil.which("codex")
     if codex_cli:
+        supports_plugins = subprocess.run(
+            [codex_cli, "plugin", "marketplace", "add", "--help"], capture_output=True
+        ).returncode == 0
+        if supports_plugins:
+            install_codex_plugin(codex_cli, py, env_map)
+            return
         cmd = [codex_cli, "mcp", "add", "ab-study-journey"]
         for k, v in env_map.items():
             cmd.extend(["--env", f"{k}={v}"])
@@ -162,7 +198,55 @@ def install_codex(py: Path, data_dir: Path, courseware_dir: str) -> None:
     print(f"     Tip: Launch persistent visual Web Studio alongside Codex with:\n     \"{py}\" \"{WEB_BRIDGE_SCRIPT}\" --daemon")
 
 
-def install_dsh(py: Path, data_dir: Path, courseware_dir: str) -> None:
+def install_dsh_desktop(cli: str, profile: Path, py: Path, env_map: dict[str, str]) -> None:
+    if subprocess.run([str(py), "-c", "import yaml"], capture_output=True).returncode != 0:
+        uv = shutil.which("uv")
+        pip = [uv, "pip", "install", "--python", str(py)] if uv else [str(py), "-m", "pip", "install"]
+        subprocess.run([*pip, "pyyaml>=6.0"], check=True)
+
+    package = REPO_ROOT / "integrations" / "dsh"
+    profile.mkdir(parents=True, exist_ok=True)
+    patch = profile / "cordis.patch.yml"
+    previous = patch.read_text(encoding="utf-8-sig") if patch.exists() else ""
+    begin = "# >>> ab-study-journey desktop panel >>>"
+    end = "# <<< ab-study-journey desktop panel <<<"
+    config = {
+        "python": str(py),
+        "worker": str(REPO_ROOT / "server" / "dsh_stdio.py"),
+        "server": str(SERVER_SCRIPT),
+        "cwd": str(REPO_ROOT),
+        "html": str(REPO_ROOT / "web" / "dist" / "index.html"),
+        "env": env_map,
+    }
+    migrated = subprocess.run(
+        [str(py), "-X", "utf8", str(package / "upgrade_server.py")],
+        input=json.dumps({"text": previous, "config": config}),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    ).stdout
+    configuration = "\n".join(f"        {key}: {json.dumps(value, ensure_ascii=False)}" for key, value in config.items())
+    block = (
+        f"{begin}\n- insert:\n    - id: ab-study-journey-panel\n"
+        f"      name: dsh-ab-study-journey\n      config:\n{configuration}\n{end}"
+    )
+    if begin in migrated:
+        start = migrated.index(begin)
+        finish = migrated.index(end, start) + len(end)
+        updated = migrated[:start] + block + migrated[finish:]
+    else:
+        updated = migrated.rstrip() + "\n\n" + block + "\n"
+
+    subprocess.run([cli, "plugin", "--profile", "desktop", "add", f"link:{package}"], check=True)
+    if updated != previous:
+        scratch = patch.with_name(".ab-study-journey-desktop.patch.tmp")
+        scratch.write_text(updated, encoding="utf-8")
+        scratch.replace(patch)
+    print("[ok] Installed the DeepSeek Harness sidebar: 阿B的学习之旅")
+
+
+def install_dsh(py: Path, data_dir: Path, courseware_dir: str, cli_path: str = "") -> None:
     out_dir = REPO_ROOT / "configs"
     out_dir.mkdir(parents=True, exist_ok=True)
     env_map = _build_env_dict(data_dir, courseware_dir)
@@ -231,8 +315,11 @@ def install_dsh(py: Path, data_dir: Path, courseware_dir: str) -> None:
     print(f"[ok] Generated DSH Desktop (mcp-manager) patch -> {desktop_file}")
     print(f"[ok] Generated DSH Web (dsh-mcp-client) patch  -> {patch_file}")
     print(f"[ok] Generated dsh-mcp-mgr JSON config         -> {mgr_file}")
-    print(f"     Launch persistent visual Web Studio alongside DSH with:\n     \"{py}\" \"{WEB_BRIDGE_SCRIPT}\" --daemon")
-    print("     Tip: In DSH chat, just type '拆模块' / '讲当前页' / '讲本模块' — no copy-paste needed!")
+    cli = cli_path or shutil.which("dsh")
+    if cli:
+        install_dsh_desktop(cli, dsh_home / "profiles" / "desktop", py, env_map)
+    else:
+        print("     To install the desktop sidebar, rerun with --dsh-cli pointing to dsh or dsh.cmd.")
 
 
 def _merge_mcp_json(target_path: Path, server_key: str, py: Path, data_dir: Path, courseware_dir: str) -> None:
@@ -278,14 +365,15 @@ def main() -> None:
     )
     parser.add_argument("--dir", default="", help="Optional initial local courseware folder path")
     parser.add_argument("--data-dir", default=str(DEFAULT_DATA_DIR), help="Persistent study data directory")
+    parser.add_argument("--dsh-cli", default="", help="Path to the DeepSeek Harness CLI if dsh is not on PATH")
     args = parser.parse_args()
 
     client = args.client
     if not client:
         print("StudyJourney (阿B的学习之旅) — One-Click Installer")
         print("  1) antigravity  — Google Antigravity (Native MCP App side pane + Skill)")
-        print("  2) codex        — OpenAI Codex CLI (MCP + Skill)")
-        print("  3) dsh          — DeepSeek Harness (cordis.patch.yml + dsh-mcp-mgr JSON)")
+        print("  2) codex        — Codex desktop plugin / CLI (MCP + Skill)")
+        print("  3) dsh          — DeepSeek Harness desktop sidebar + Skill")
         print("  4) claude       — Claude Code (MCP + Skill)")
         print("  5) cursor       — Cursor IDE (MCP)")
         print("  6) all          — Configure ALL supported clients")
@@ -313,7 +401,7 @@ def main() -> None:
         elif t == "codex":
             install_codex(py, data_dir, args.dir)
         elif t == "dsh":
-            install_dsh(py, data_dir, args.dir)
+            install_dsh(py, data_dir, args.dir, args.dsh_cli)
         elif t == "claude":
             install_claude(py, data_dir, args.dir)
         elif t == "cursor":

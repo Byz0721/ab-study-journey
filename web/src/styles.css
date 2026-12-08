@@ -732,6 +732,43 @@ button.icon-btn.btn-danger:hover:not(:disabled) {
   border-radius: 6px;
 }
 
+.sidebar-head-actions .batch-toggle {
+  padding: 4px 6px;
+  gap: 4px;
+  font-size: 10.8px;
+  white-space: nowrap;
+}
+
+.batch-checkbox {
+  flex: 0 0 auto;
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.batch-expand {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.batch-selection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 3px 0;
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 11.8px;
+  animation: subtleFade 0.26s var(--ease-liquid) both;
+}
+
 .root-bar {
   display: flex;
   align-items: center;
@@ -2528,6 +2565,97 @@ button.subject-tile:hover {
   flex-direction: column;
   gap: 12px;
   animation: subtleFade 0.26s var(--ease-liquid) both;
+}
+
+.batch-dialog {
+  position: fixed;
+  inset: 0 16px 0 auto;
+  margin: auto 0;
+  width: min(475px, calc(100vw - 32px));
+  color: var(--text-primary);
+}
+
+.batch-dialog:not([open]) {
+  display: none;
+}
+
+.batch-dialog::backdrop {
+  background: rgba(16, 14, 30, 0.44);
+  backdrop-filter: blur(7px);
+}
+
+.study-visual-img {
+  display: block;
+  max-width: 100%;
+  max-height: 65vh;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.batch-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.batch-dialog h3 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.batch-dialog .mode-bar {
+  flex-wrap: wrap;
+}
+
+.batch-file-details {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-chrome-solid);
+  color: var(--text-secondary);
+  font-size: 11.8px;
+}
+
+.batch-file-details summary {
+  cursor: pointer;
+}
+
+.batch-file-details ul {
+  max-height: 116px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  margin: 7px 0 0;
+  padding-left: 16px;
+}
+
+.batch-file-details li + li {
+  margin-top: 4px;
+}
+
+.batch-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.batch-feedback {
+  margin: 0;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.batch-shelf {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.batch-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 11.8px;
 }
 
 .field-label {

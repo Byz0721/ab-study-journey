@@ -1,0 +1,22 @@
+{
+  "name": "ab-study-journey",
+  "version": "2.2.0",
+  "requires_local_executor": true,
+  "description": "在 Codex 聊天旁阅读本地理工科课件，一键讲解当前页、拆分模块或生成练习。",
+  "author": { "name": "Byz0721" },
+  "homepage": "https://github.com/Byz0721/ab-study-journey",
+  "license": "MIT",
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "阿B的学习之旅",
+    "shortDescription": "在聊天右侧读课件，一键让 Codex 讲当前页",
+    "developerName": "Byz0721",
+    "category": "Education",
+    "capabilities": ["Interactive", "Read", "Write"],
+    "defaultPrompt": ["打开学习工作台", "讲当前页", "按当前页出三道题"],
+    "brandColor": "#5B4CE2",
+    "logo": "./assets/logo.svg",
+    "composerIcon": "./assets/logo.svg"
+  }
+}

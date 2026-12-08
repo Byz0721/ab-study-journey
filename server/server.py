@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import platform
@@ -14,17 +15,22 @@ if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
 from mcp.server.mcpserver import MCPServer  # type: ignore
+from mcp.types import Icon
 
 import renderer
 import storage
+import study_visual
 
-APP_URI = "ui://ab-study/app.html"
+APP_URI = "ui://ab-study/app-v2.2.html"
 DEFAULT_HTML_PATH = SERVER_DIR.parent / "web" / "dist" / "index.html"
 
-mcp = MCPServer("ab-study-journey")
+logo_data = base64.b64encode((SERVER_DIR.parent / "assets/logo.svg").read_bytes()).decode("ascii")
+APP_ICONS = [Icon(src=f"data:image/svg+xml;base64,{logo_data}", mimeType="image/svg+xml", sizes=["any"])]
+mcp = MCPServer("ab-study-journey", title="阿B的学习之旅", icons=APP_ICONS)
 
 PANE_META = {
     "ui": {"resourceUri": APP_URI},
+    "openai/ui": {"entrypoints": [{"type": "thread"}]},
     "com.google.antigravity/ui": {
         "entrypoints": [
             {"type": "aux_pane", "title": "阿B的学习之旅"},
@@ -34,14 +40,14 @@ PANE_META = {
 }
 
 APP_ONLY_META = {"ui": {"visibility": ["app"]}}
+APP_RESOURCE_META = {
+    "ui": {"prefersBorder": False},
+    "openai/ui": {"availableDisplayModes": ["inline", "fullscreen"], "preferredDisplayMode": "fullscreen"},
+}
 
 
-@mcp.resource(
-    APP_URI,
-    name="阿B的学习之旅",
-    mime_type="text/html;profile=mcp-app",
-    meta={"ui": {"prefersBorder": False}},
-)
+@mcp.resource("ui://ab-study/app.html", mime_type="text/html;profile=mcp-app", meta=APP_RESOURCE_META)
+@mcp.resource(APP_URI, name="阿B的学习之旅", mime_type="text/html;profile=mcp-app", meta=APP_RESOURCE_META)
 def app_html() -> str:
     html_path = Path(os.environ.get("AB_STUDY_APP_HTML", str(DEFAULT_HTML_PATH)))
     if not html_path.exists():
@@ -183,7 +189,8 @@ def _build_bootstrap_payload(
 
 @mcp.tool(
     name="open_study_journey",
-    title="打开「阿B的学习之旅」学习工作台",
+    title="阿B的学习之旅",
+    icons=APP_ICONS,
     meta=PANE_META,
 )
 def open_study_journey(
@@ -223,6 +230,10 @@ def open_study_journey(
             view_mode=view_mode or "",
             message="左侧 AI 已同步切换工作台视图",
         )
+    else:
+        previous = storage.get_active_ui_context()
+        if any(item["rel_path"] == previous["rel_path"] for course in catalog["courses"] for item in course["files"]):
+            rel, page, view_mode = previous["rel_path"], previous["page"], previous["view_mode"]
     return {
         "app_title": "阿B的学习之旅",
         "courseware_root": catalog["root"],
@@ -281,6 +292,17 @@ def get_slide_context(file_path: str, page: int = 1) -> dict[str, Any]:
 def get_document_outline(file_path: str) -> dict[str, Any]:
     """Extract table of contents and page-by-page snippets of a PPT/PDF for full-chapter overview teaching."""
     return renderer.get_document_outline(file_path)
+
+
+@mcp.tool(name="publish_study_visual", title="在 DSH 学习工作台显示关系图或本地数据图")
+def publish_study_visual(view_id: str, title: str, kind: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Publish a local teaching visual. Use the exact workbench view_id supplied by the DSH panel.
+
+    diagram data: {"nodes": ["concept", "result"], "edges": [[0, 1]]}.
+    plot data: {"points": [[0, 0], [1, 1]], "x_label": "x", "y_label": "y", "style": "line"}.
+    Use scatter for unordered observations. Only use values justified by the lesson or labelled as illustrative.
+    """
+    return study_visual.publish(view_id, title, kind, data)
 
 
 @mcp.tool(name="get_module_context", title="读取课件某个学习模块（多页范围）的全文与关键页高清图")
@@ -406,6 +428,21 @@ def set_courseware_directory(folder_path: str) -> dict[str, Any]:
 def app_bootstrap() -> dict[str, Any]:
     """Load full state for the MCP App UI."""
     return _build_bootstrap_payload()
+
+
+@mcp.tool(name="app_get_batch_draft", meta=APP_ONLY_META)
+def app_get_batch_draft(root: str) -> dict[str, Any]:
+    return storage.get_batch_draft(root)
+
+
+@mcp.tool(name="app_save_batch_draft", meta=APP_ONLY_META)
+def app_save_batch_draft(root: str, revision: int, draft: dict[str, Any] | None) -> dict[str, Any]:
+    return storage.save_batch_draft(root, revision, draft)
+
+
+@mcp.tool(name="app_get_study_visual", meta=APP_ONLY_META)
+def app_get_study_visual(view_id: str, after_id: str = "") -> dict[str, Any]:
+    return study_visual.latest(view_id, after_id)
 
 
 @mcp.tool(name="app_pick_courseware_dir", meta=APP_ONLY_META)

@@ -1,6 +1,6 @@
 [project]
 name = "ab-study-journey"
-version = "2.0.0"
+version = "2.2.0"
 description = "StudyJourney (阿B的学习之旅) — Cross-client AI STEM Study Studio & MCP App for Antigravity, OpenAI Codex CLI, DeepSeek Harness, Claude Code & Cursor."
 readme = "README.md"
 license = { text = "MIT" }
@@ -10,6 +10,7 @@ dependencies = [
     "pymupdf>=1.24.0",
     "python-pptx>=1.0.0",
     "pillow>=10.0.0",
+    "pyyaml>=6.0",
     "pywin32>=306; sys_platform == 'win32'",
 ]
 

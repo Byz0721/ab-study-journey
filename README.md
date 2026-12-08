@@ -28,18 +28,21 @@
   | **苏格拉底** | 不一口气灌输答案，按小步追问带你亲手推出核心结论，卡壳时给清晰思路扶梯 | 深度内化理解、告别“听懂了但不会做” |
 - **🖼️ 高清看图精讲 + 框选截题**：内置 PyMuPDF 高清渲染 + Windows WPS/PowerPoint COM 与跨平台 LibreOffice PPTX 转图缓存；阅读时可直接在课件画面上拖拽框选题目，一键收入错题本。
 - **🧠 艾宾浩斯遗忘曲线错题本 & Markdown+KaTeX 笔记**：`1 / 2 / 4 / 7 / 15 / 30` 天动态复习排期 + 本地纯文本 Markdown 落盘 + 番茄钟 + 考试倒计时 + 一键 ZIP 备份。
-- **🌐 全客户端通用 + 本地 Web 工作台兜底**：在 **Antigravity** 中以原生侧边栏 MCP App 运行；在 **OpenAI Codex CLI / DeepSeek Harness (`dsh`) / Claude Code / Cursor** 中除一键接入全部 MCP 工具与伴学 Skill 外，还自带零依赖本地 Web 工作台（`web_bridge.py`），在浏览器里照样享受同款雾紫丝绸极光界面！
+- **📚 批量复习与草稿自动保存**：同时勾选多份课件或整个文件夹，填写复习要求和讲解模式，一键发到 Codex 或 DSH 聊天。两端可继续同一份本地草稿。
+- **🌐 多客户端工作台**：可在 Antigravity、Codex 桌面版和 DeepSeek Harness 桌面版的聊天侧栏打开。仅用命令行时，也可通过 `web_bridge.py` 打开同款本地工作台。
 
 ---
 
 ## 🚀 一键接入各 AI 客户端 / One-Click Setup
 
-> 仓库已预置构建好的单文件前端 `web/dist/index.html`，普通用户**只需 Python 3.10+（无需安装 Node.js）**即可在 30 秒内完成部署。
+> 安装需要 Python 3.10+ 和你要使用的 AI 客户端。仓库已附带构建好的工作台，直接使用时无需安装 Node.js。桌面内嵌和一键发送已在 Windows 上实测。
 
 ```bash
 git clone https://github.com/Byz0721/ab-study-journey.git
 cd ab-study-journey
 ```
+
+已经克隆过仓库时，在原目录运行 `git pull --ff-only`，再执行对应的安装命令。两端使用同一个数据目录时，可以继续使用原有进度、笔记、错题和草稿。若此前指定过 `--data-dir`，升级时请继续传入同一路径。
 
 ### 1. Google Antigravity（原生侧边栏 MCP App + 伴学 Skill）
 
@@ -55,18 +58,21 @@ cd ab-study-journey
 
 ---
 
-### 2. OpenAI Codex CLI
+### 2. Codex 桌面版与 CLI
+
+桌面内嵌需要支持本地插件和 MCP Apps 的 Codex。确认终端能运行 `codex --version`，然后安装。
 
 ```bash
 python install.py --client codex
 ```
 
-脚本会自动执行 `codex mcp add ab-study-journey`（或写入 `~/.codex/config.toml`）并将伴学 Skill 安装到 `~/.codex/skills/ab-study-tutor/SKILL.md`。  
-在 Codex 中输入 `/mcp` 确认连接成功后，即可直接说：
+1. 在 Codex 桌面版新建聊天，展开右侧面板，点 `+`，选择 **阿B的学习之旅**。如果没看到快捷入口，点「打开」旁的 `…`。
+2. 点击工作台「课程目录」旁的文件夹图标，选择存放本地课件的目录。
+3. 点「精讲本页」「出 3 题」或「AI 智能拆模块」，带有当前课件信息的指令会直接发到左侧聊天。
 
-> 「调用 `set_courseware_directory` 挂载我的课件目录，并用直觉沉浸模式精讲第 1 讲」
+已打开的标签页可能继续显示旧版。关闭工作台标签页再打开。若插件入口仍未出现，重启 Codex 后新建聊天。若之前通过 `codex mcp add` 安装过同名独立 MCP，且升级后出现重复注册，可先用 `codex mcp remove ab-study-journey` 移除旧的独立注册，再重跑安装器。
 
-如需搭配同款可视化工作台（看图翻页、框选截题、错题复习），另开终端运行：
+仅用命令行时，可直接输入「讲当前页」或「用考场通关复习当前模块」，由伴学 Skill 读取工作台位置。要打开独立网页，可另开终端运行下面的命令。
 
 ```bash
 python install.py --client web
@@ -76,18 +82,23 @@ python install.py --client web
 
 ### 3. DeepSeek Harness (`dsh`)
 
+桌面内嵌已在 Windows 版 DeepSeek Harness 0.2.2 验证。安装前先确认 `dsh` 命令可用。
+
 ```bash
 python install.py --client dsh
 ```
 
-脚本会自动安装伴学 Skill 到 `~/.dsh/skills/ab-study-tutor/SKILL.md`，并生成开箱即用的配置：
-- `configs/dsh-desktop.patch.yml`：适用于 **DeepSeek Harness Desktop**（`~/.dsh/profiles/desktop/cordis.patch.yml` 的 `mcp-manager`）
-- `configs/dsh-cordis.patch.yml`：适用于 **DeepSeek Harness Web**（`@deepseek-ai/dsh-mcp-client`）
-- `configs/dsh-mcp.json`：适用于社区插件 `dsh-mcp-mgr`（`.dsh/dshmm/mcp.json`）
+如果 Windows 桌面版的 `dsh` 没有加入 PATH，把下面示例的盘符和目录换成实际安装位置。
 
-运行 `python install.py --client web`（会自动以独立后台常驻模式启动 `http://127.0.0.1:8765`，关闭终端或 AI 命令行回合结束也不会断开）开启可视化工作台后，支持**全自动双向联动**：
-- 在右侧自由翻页、切换 4 套讲解模式，然后在左侧 DSH / Codex 对话直接输入 **「拆模块」「讲当前页」「讲本模块」「出3题」**（无需复制粘贴，AI 自动通过 `get_active_study_context` 读取你右侧正在看的课件与页码）；
-- AI 拆完模块、跳页或记完错题笔记后，右侧工作台将在 **1.5 秒内自动切入模块路线图 / 自动同步刷新**！
+```powershell
+python install.py --client dsh --dsh-cli "C:\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd"
+```
+
+安装完成后，在 DSH 聊天里打开右侧栏，从 `+` 或「开始」页选择 **阿B的学习之旅**。单页精讲、批量复习和出题会直接发到面板所属的聊天。已在运行的 DSH 如果还没显示入口，可重启客户端。
+
+需要配图时，DSH 可以引用原课件页图，或在工作台顶部的「示意图」里显示 Mermaid 关系图和本地绘制的函数或数据图。比如输入「用关系图串起定义和定理」，或「用给定数据画趋势图」。本地绘图无需接入额外的图像生成服务。
+
+DSH Web、社区 MCP 管理器和旧版桌面环境可分别参考安装器在 `configs/` 中生成的 `dsh-cordis.patch.yml`、`dsh-mcp.json` 和 `dsh-desktop.patch.yml`。
 
 ---
 
@@ -106,13 +117,21 @@ python install.py --client all
 
 ---
 
+## 批量复习与草稿
+
+1. 在工作台「课程目录」点 **批量选择**，可勾选单份课件、文件夹或整门课程。勾选文件夹会包含子目录，重复选中的文件只算一次。
+2. 点 **下一步**，核对清单，输入要求并选择讲解模式。比如「梳理这几份课件之间的知识联系，再出三道综合题」。
+3. 点 **发送到左侧聊天**。所选课件、要求和讲解模式会一起提交。
+
+工作台按课件库自动保存草稿。看到「草稿已保存」后，关闭面板或切换客户端都可通过「继续草稿」恢复。Codex 和 DSH 默认使用同一个本地数据目录。发送成功后清除草稿，发送失败时保留。复习结果留在聊天里，可按需存为笔记。
+
 ## 🛠️ 开发者构建 / Development
 
 如果你想修改前端样式或组件（位于 `web/src/`）：
 
 ```bash
 cd web
-npm install
+npm ci
 npm run build   # 输出单文件 web/dist/index.html（自动内联 JS/CSS/KaTeX，满足离线与 CSP 要求）
 ```
 
@@ -121,10 +140,11 @@ npm run build   # 输出单文件 web/dist/index.html（自动内联 JS/CSS/KaTe
 ```text
 ab-study-journey/
 ├── server/
-│   ├── server.py         # MCP Server（28 个工具 + ui:// MCP App 资源）
-│   ├── storage.py        # SQLite + 动态多目录管理 + Markdown/PNG 持久化 + 艾宾浩斯排期
+│   ├── server.py         # MCP 工具与工作台资源
+│   ├── storage.py        # SQLite 草稿、学习进度与其他学习数据
 │   ├── renderer.py       # PyMuPDF 高清渲染 + WPS/PowerPoint/LibreOffice PPTX 渲染 + 模块智能取图
-│   └── web_bridge.py     # 面向 Codex / DeepSeek Harness / Claude 的零依赖本地 Web 工作台桥接
+│   └── web_bridge.py     # 独立本地 Web 工作台
+├── integrations/        # Codex 插件清单与 DSH 桌面插件
 ├── web/                  # React + TypeScript + KaTeX + vite-plugin-singlefile 前端源码与产物
 ├── skills/
 │   └── ab-study-tutor/
@@ -140,8 +160,8 @@ ab-study-journey/
 
 ## 🔒 隐私与数据安全 / Privacy
 
-- **100% 本地优先**：所有课件只读访问，绝不修改原始 PPT/PDF；所有学习进度、错题卡、Markdown 笔记均保存在本地 `~/.ab-study-journey/data`（可通过 `AB_STUDY_DATA_DIR` 自定义）。
-- **零第三方中转**：直接复用你本地 AI 客户端（Antigravity / Codex / DeepSeek Harness / Claude）的大模型能力，无需额外配置 API Key。
+- 课件按只读方式访问。草稿、学习进度、错题和笔记默认保存在本机 `~/.ab-study-journey/data`，可用安装参数 `--data-dir` 自定义。
+- 点击发送后，操作要求和课件清单会进入所选客户端的聊天。模型读取课件时，参与回答的内容由该客户端按其模型服务配置处理。工作台无需额外配置模型 API Key。
 
 ---
 
